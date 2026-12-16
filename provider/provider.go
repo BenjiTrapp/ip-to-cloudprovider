@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -73,12 +74,24 @@ type ParseFunc func(data []byte) (*IPRange, error)
 // multi-step fetching (e.g. Microsoft). It writes data directly.
 type UpdateFunc func(dataDir string) error
 
+// Specificity ranks providers when overlapping ranges match the same IP: a
+// higher value wins as the primary match. A specific service (which runs on top
+// of a hyperscaler) uses SpecificityService so it outranks the generic
+// infrastructure provider whose address space hosts it — e.g. a GitHub Actions
+// runner in Azure space is reported as githubactions, with microsoft as an
+// overlap, rather than being decided by accident of registry (file) order.
+const (
+	SpecificityGeneric = 0 // hyperscaler / infrastructure network (default)
+	SpecificityService = 1 // named service hosted inside another provider's ranges
+)
+
 // Provider represents a cloud provider with its metadata and parsing logic.
 type Provider struct {
-	Name   string
-	URL    string
-	Parse  ParseFunc
-	Update UpdateFunc // if set, used instead of URL+Parse
+	Name        string
+	URL         string
+	Parse       ParseFunc
+	Update      UpdateFunc // if set, used instead of URL+Parse
+	Specificity int        // primary-match rank on overlap; see Specificity* consts
 }
 
 // Registry holds all registered providers in order.
@@ -239,20 +252,82 @@ func HasAnyData(dataDir string) bool {
 	return false
 }
 
-// CheckIP checks if an IP is in the provider's ranges. Returns the provider
-// name if found, or an empty string if not.
+// rankedMatch is a provider match annotated with the signals used to pick a
+// primary when several providers' ranges contain the same IP.
+type rankedMatch struct {
+	name        string
+	specificity int
+	prefixLen   int // bits in the longest matching CIDR within this provider
+	order       int // registry position, for a stable final tiebreak
+}
+
+// sortMatches orders matches best-primary-first: higher specificity wins, then
+// the longer (more specific) matching prefix, then registry order so results
+// stay deterministic rather than depending on file/init ordering.
+func sortMatches(ms []rankedMatch) {
+	sort.SliceStable(ms, func(i, j int) bool {
+		if ms[i].specificity != ms[j].specificity {
+			return ms[i].specificity > ms[j].specificity
+		}
+		if ms[i].prefixLen != ms[j].prefixLen {
+			return ms[i].prefixLen > ms[j].prefixLen
+		}
+		return ms[i].order < ms[j].order
+	})
+}
+
+// longestPrefixLen returns the length (in bits) of the longest CIDR in ranges
+// that contains ip, and whether any matched. Used as the within-tier tiebreak.
+func longestPrefixLen(ip net.IP, ranges []string) (int, bool) {
+	best, matched := -1, false
+	for _, cidr := range ranges {
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil {
+			continue
+		}
+		if ipNet.Contains(ip) {
+			matched = true
+			if ones, _ := ipNet.Mask.Size(); ones > best {
+				best = ones
+			}
+		}
+	}
+	return best, matched
+}
+
+// CheckIP checks if an IP is in any provider's ranges and returns the primary
+// provider name (the highest-specificity match when ranges overlap; see
+// Specificity), or an empty string if not found.
 // NOTE: For batch operations, use Matcher instead (pre-loads and caches data).
 func CheckIP(ip, dataDir string) string {
-	for _, p := range Registry {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return ""
+	}
+
+	var matches []rankedMatch
+	for i, p := range Registry {
 		ipRange, err := Load(p.Name, dataDir)
 		if err != nil {
 			continue
 		}
-		if IsIPInRange(ip, ipRange.IPv4) || IsIPInRange(ip, ipRange.IPv6) {
-			return p.Name
+		prefix := -1
+		if n, ok := longestPrefixLen(parsed, ipRange.IPv4); ok {
+			prefix = n
+		}
+		if n, ok := longestPrefixLen(parsed, ipRange.IPv6); ok && n > prefix {
+			prefix = n
+		}
+		if prefix >= 0 {
+			matches = append(matches, rankedMatch{p.Name, p.Specificity, prefix, i})
 		}
 	}
-	return ""
+
+	if len(matches) == 0 {
+		return ""
+	}
+	sortMatches(matches)
+	return matches[0].name
 }
 
 // IsIPInRange checks if an IP belongs to any of the given CIDR ranges.

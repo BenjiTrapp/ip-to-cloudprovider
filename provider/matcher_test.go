@@ -116,6 +116,28 @@ func TestMatcher_OverlappingRanges(t *testing.T) {
 	assert.Equal(t, []string{"microsoft"}, results[0].Overlaps)
 }
 
+func TestMatcher_SameSpecificityBreaksByPrefixLength(t *testing.T) {
+	dir := t.TempDir()
+
+	// github and githubactions are both specific services (equal specificity).
+	// github is registered first, so registry order alone would pick it — but
+	// githubactions matches with a longer (more specific) prefix here and must
+	// win as the primary, proving the tiebreak is prefix length, not file order.
+	require.NoError(t, Save("github", &IPRange{
+		IPv4: []string{"20.0.0.0/8"},
+	}, dir))
+	require.NoError(t, Save("githubactions", &IPRange{
+		IPv4: []string{"20.184.0.0/16"},
+	}, dir))
+
+	m := NewMatcher(dir)
+
+	results := m.MatchAll([]string{"20.184.175.18"})
+	require.Len(t, results, 1)
+	assert.Equal(t, "githubactions", results[0].Provider)
+	assert.Equal(t, []string{"github"}, results[0].Overlaps)
+}
+
 func TestMatcher_NoOverlapHasNoOverlaps(t *testing.T) {
 	dir := t.TempDir()
 

@@ -163,6 +163,39 @@ ip-to-cloudprovider scan 1.2.3.4 --reputation
 ip-to-cloudprovider scan -f ips.txt -r -q -j
 ```
 
+### Overlapping ranges
+
+Some providers run on top of another provider's infrastructure, so their
+published ranges overlap. A GitHub Actions runner, for example, lives inside
+Microsoft Azure address space, and an IP can legitimately belong to both. In
+that case the tool reports the **specific service** as the primary match and
+lists the broader provider(s) as overlaps, rather than letting the result
+depend on internal ordering:
+
+```bash
+$ ip-to-cloudprovider scan 20.184.175.18 -q
+20.184.175.18        is in the range of Githubactions (also: Microsoft)
+```
+
+In JSON, the primary match is `provider` and any additional matches appear in
+`overlaps` (omitted when there are none):
+
+```bash
+$ ip-to-cloudprovider scan 20.184.175.18 -q -j
+[
+  {
+    "ip": "20.184.175.18",
+    "provider": "githubactions",
+    "overlaps": ["microsoft"],
+    "match": true
+  }
+]
+```
+
+The primary is chosen by specificity (a hosted service outranks the hyperscaler
+it runs on); ties break toward the narrower matching CIDR. `--stats` counts each
+IP once, under its primary provider.
+
 ### Reputation / threat-intel check
 
 The `--reputation` (`-r`) flag additionally checks each IP against

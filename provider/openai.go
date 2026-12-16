@@ -4,9 +4,10 @@ import "fmt"
 
 func init() {
 	Register(Provider{
-		Name:   "openai",
-		URL:    "", // OpenAI publishes several per-bot JSON files that are merged
-		Update: updateOpenAI,
+		Name:        "openai",
+		URL:         "", // OpenAI publishes several per-bot JSON files that are merged
+		Update:      updateOpenAI,
+		Specificity: SpecificityService,
 	})
 }
 

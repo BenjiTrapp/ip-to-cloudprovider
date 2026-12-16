@@ -2,28 +2,11 @@ package provider
 
 import (
 	"net"
-	"sort"
 	"sync"
 )
 
 // concurrencyThreshold is the minimum number of IPs before spawning goroutines.
 const concurrencyThreshold = 50
-
-// providerPriority ranks providers for primary selection when an IP falls into
-// several overlapping ranges. Lower is higher priority: specific services run
-// on top of a hyperscaler, so they outrank the generic infrastructure provider
-// that hosts them. A GitHub Actions runner living in Azure address space is
-// therefore reported as githubactions first, with microsoft kept as an overlap
-// rather than winning by accident of registry (file) order.
-func providerPriority(name string) int {
-	switch name {
-	case "githubactions", "github", "githubhooks", "githubpages",
-		"googlebot", "openai", "anthropic":
-		return 0
-	default:
-		return 1
-	}
-}
 
 // Matcher is a pre-loaded, optimized IP range matcher that parses all CIDRs
 // upfront for fast repeated lookups.
@@ -33,8 +16,9 @@ type Matcher struct {
 }
 
 type matcherEntry struct {
-	name string
-	nets []*net.IPNet
+	name        string
+	specificity int
+	nets        []*net.IPNet
 }
 
 // NewMatcher loads all provider IP ranges from disk and pre-parses CIDR
@@ -62,7 +46,11 @@ func NewMatcher(dataDir string) *Matcher {
 		}
 
 		if len(nets) > 0 {
-			m.entries = append(m.entries, matcherEntry{name: p.Name, nets: nets})
+			m.entries = append(m.entries, matcherEntry{
+				name:        p.Name,
+				specificity: p.Specificity,
+				nets:        nets,
+			})
 			m.loaded++
 		}
 	}
@@ -74,27 +62,37 @@ func (m *Matcher) Loaded() int {
 	return m.loaded
 }
 
-// matchAll returns every provider whose ranges contain the IP, ordered so the
-// most specific service comes first (see providerPriority), with registry order
-// as a stable tiebreak. Returns nil if the IP is not matched by any provider.
+// matchAll returns every provider whose ranges contain the IP, ordered
+// best-primary-first: higher specificity, then longer matching prefix, then
+// registry order (see sortMatches). Returns nil if no provider matches.
 func (m *Matcher) matchAll(ip string) []string {
 	parsedIP := net.ParseIP(ip)
 	if parsedIP == nil {
 		return nil
 	}
-	var names []string
-	for _, entry := range m.entries {
+	var matches []rankedMatch
+	for i, entry := range m.entries {
+		best := -1
 		for _, ipNet := range entry.nets {
 			if ipNet.Contains(parsedIP) {
-				names = append(names, entry.name)
-				break
+				if ones, _ := ipNet.Mask.Size(); ones > best {
+					best = ones
+				}
 			}
 		}
+		if best >= 0 {
+			matches = append(matches, rankedMatch{entry.name, entry.specificity, best, i})
+		}
 	}
-	if len(names) > 1 {
-		sort.SliceStable(names, func(i, j int) bool {
-			return providerPriority(names[i]) < providerPriority(names[j])
-		})
+	if len(matches) == 0 {
+		return nil
+	}
+	if len(matches) > 1 {
+		sortMatches(matches)
+	}
+	names := make([]string, len(matches))
+	for i, mt := range matches {
+		names[i] = mt.name
 	}
 	return names
 }

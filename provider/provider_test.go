@@ -898,6 +898,23 @@ func TestCheckIP(t *testing.T) {
 	}
 }
 
+// TestCheckIP_OverlapPrefersSpecificService guards that CheckIP resolves
+// overlapping ranges the same way Matcher does: the specific service wins the
+// primary over the hyperscaler hosting it, regardless of registry order and
+// even when the hyperscaler has a more specific (longer-prefix) CIDR.
+func TestCheckIP_OverlapPrefersSpecificService(t *testing.T) {
+	dir := t.TempDir()
+
+	require.NoError(t, Save("microsoft", &IPRange{
+		IPv4: []string{"20.184.175.0/27", "20.184.128.0/17"},
+	}, dir))
+	require.NoError(t, Save("githubactions", &IPRange{
+		IPv4: []string{"20.184.128.0/17"},
+	}, dir))
+
+	assert.Equal(t, "githubactions", CheckIP("20.184.175.18", dir))
+}
+
 // ---------------------------------------------------------------------------
 // Benchmarks
 // ---------------------------------------------------------------------------

@@ -55,9 +55,10 @@ var cidrRegex = regexp.MustCompile(`(?:(?:\d{1,3}\.){3}\d{1,3}/\d{1,2}|[0-9a-fA-
 
 func init() {
 	Register(Provider{
-		Name:   "anthropic",
-		URL:    anthropicDocsURL,
-		Update: updateAnthropic,
+		Name:        "anthropic",
+		URL:         anthropicDocsURL,
+		Update:      updateAnthropic,
+		Specificity: SpecificityService,
 	})
 }
 

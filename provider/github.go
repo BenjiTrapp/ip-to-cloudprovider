@@ -9,24 +9,28 @@ const gitHubMetaURL = "https://api.github.com/meta"
 
 func init() {
 	Register(Provider{
-		Name:  "github",
-		URL:   gitHubMetaURL,
-		Parse: parseGitHubWeb,
+		Name:        "github",
+		URL:         gitHubMetaURL,
+		Parse:       parseGitHubWeb,
+		Specificity: SpecificityService,
 	})
 	Register(Provider{
-		Name:  "githubactions",
-		URL:   gitHubMetaURL,
-		Parse: parseGitHubActions,
+		Name:        "githubactions",
+		URL:         gitHubMetaURL,
+		Parse:       parseGitHubActions,
+		Specificity: SpecificityService,
 	})
 	Register(Provider{
-		Name:  "githubhooks",
-		URL:   gitHubMetaURL,
-		Parse: parseGitHubHooks,
+		Name:        "githubhooks",
+		URL:         gitHubMetaURL,
+		Parse:       parseGitHubHooks,
+		Specificity: SpecificityService,
 	})
 	Register(Provider{
-		Name:  "githubpages",
-		URL:   gitHubMetaURL,
-		Parse: parseGitHubPages,
+		Name:        "githubpages",
+		URL:         gitHubMetaURL,
+		Parse:       parseGitHubPages,
+		Specificity: SpecificityService,
 	})
 }
 

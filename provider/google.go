@@ -12,9 +12,10 @@ func init() {
 		Parse: parseGoogleJSON,
 	})
 	Register(Provider{
-		Name:  "googlebot",
-		URL:   "https://developers.google.com/search/apis/ipranges/googlebot.json",
-		Parse: parseGoogleJSON,
+		Name:        "googlebot",
+		URL:         "https://developers.google.com/search/apis/ipranges/googlebot.json",
+		Parse:       parseGoogleJSON,
+		Specificity: SpecificityService,
 	})
 }
 

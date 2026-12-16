@@ -1,2 +1,5 @@
 ip-to-cloudprovider
 ip-to-cloudprovider.exe
+
+# Serena project tooling (local only)
+.serena/

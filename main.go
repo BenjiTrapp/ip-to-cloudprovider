@@ -630,11 +630,25 @@ func colorizeService(s shodan.Service) string {
 	return out
 }
 
+// formatMatch renders the primary provider plus any overlapping providers,
+// e.g. "githubactions (also: microsoft)" for a service hosted on a hyperscaler.
+func formatMatch(r provider.MatchResult) string {
+	out := colorizeProvider(r.Provider)
+	if len(r.Overlaps) > 0 {
+		parts := make([]string, len(r.Overlaps))
+		for i, name := range r.Overlaps {
+			parts[i] = colorizeProvider(name)
+		}
+		out += color.New(color.Faint).Sprintf(" (also: %s)", strings.Join(parts, ", "))
+	}
+	return out
+}
+
 func outputText(results []provider.MatchResult) {
 	for _, r := range results {
 		ip := padColored(colorizeIP(r.IP), r.IP, 20)
 		if r.Match {
-			fmt.Printf("%s is in the range of %s\n", ip, colorizeProvider(r.Provider))
+			fmt.Printf("%s is in the range of %s\n", ip, formatMatch(r))
 		} else {
 			fmt.Printf("%s %s\n", ip, color.New(color.Faint).Sprint("is not in the range of any provider"))
 		}
@@ -647,7 +661,7 @@ func outputTextWithReputation(results []provider.MatchResult, reports []reputati
 	for i, r := range results {
 		ip := padColored(colorizeIP(r.IP), r.IP, 20)
 		if r.Match {
-			fmt.Printf("%s is in the range of %s", ip, colorizeProvider(r.Provider))
+			fmt.Printf("%s is in the range of %s", ip, formatMatch(r))
 		} else {
 			fmt.Printf("%s %s", ip, color.New(color.Faint).Sprint("is not in the range of any provider"))
 		}

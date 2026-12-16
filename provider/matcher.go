@@ -2,11 +2,28 @@ package provider
 
 import (
 	"net"
+	"sort"
 	"sync"
 )
 
 // concurrencyThreshold is the minimum number of IPs before spawning goroutines.
 const concurrencyThreshold = 50
+
+// providerPriority ranks providers for primary selection when an IP falls into
+// several overlapping ranges. Lower is higher priority: specific services run
+// on top of a hyperscaler, so they outrank the generic infrastructure provider
+// that hosts them. A GitHub Actions runner living in Azure address space is
+// therefore reported as githubactions first, with microsoft kept as an overlap
+// rather than winning by accident of registry (file) order.
+func providerPriority(name string) int {
+	switch name {
+	case "githubactions", "github", "githubhooks", "githubpages",
+		"googlebot", "openai", "anthropic":
+		return 0
+	default:
+		return 1
+	}
+}
 
 // Matcher is a pre-loaded, optimized IP range matcher that parses all CIDRs
 // upfront for fast repeated lookups.
@@ -57,27 +74,58 @@ func (m *Matcher) Loaded() int {
 	return m.loaded
 }
 
-// Match returns the provider name for the given IP, or empty string if not found.
-func (m *Matcher) Match(ip string) string {
+// matchAll returns every provider whose ranges contain the IP, ordered so the
+// most specific service comes first (see providerPriority), with registry order
+// as a stable tiebreak. Returns nil if the IP is not matched by any provider.
+func (m *Matcher) matchAll(ip string) []string {
 	parsedIP := net.ParseIP(ip)
 	if parsedIP == nil {
-		return ""
+		return nil
 	}
+	var names []string
 	for _, entry := range m.entries {
 		for _, ipNet := range entry.nets {
 			if ipNet.Contains(parsedIP) {
-				return entry.name
+				names = append(names, entry.name)
+				break
 			}
 		}
 	}
-	return ""
+	if len(names) > 1 {
+		sort.SliceStable(names, func(i, j int) bool {
+			return providerPriority(names[i]) < providerPriority(names[j])
+		})
+	}
+	return names
 }
 
-// MatchResult holds the result of an IP lookup.
+// Match returns the primary provider name for the given IP (the highest-priority
+// match when ranges overlap), or empty string if not found.
+func (m *Matcher) Match(ip string) string {
+	names := m.matchAll(ip)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+// MatchResult holds the result of an IP lookup. Provider is the primary match;
+// Overlaps lists any other providers whose ranges also contain the IP (e.g. the
+// hyperscaler a specific service is hosted on).
 type MatchResult struct {
-	IP       string `json:"ip"`
-	Provider string `json:"provider,omitempty"`
-	Match    bool   `json:"match"`
+	IP       string   `json:"ip"`
+	Provider string   `json:"provider,omitempty"`
+	Overlaps []string `json:"overlaps,omitempty"`
+	Match    bool     `json:"match"`
+}
+
+// resultFor builds a MatchResult for a single IP, resolving overlaps.
+func (m *Matcher) resultFor(ip string) MatchResult {
+	names := m.matchAll(ip)
+	if len(names) == 0 {
+		return MatchResult{IP: ip, Match: false}
+	}
+	return MatchResult{IP: ip, Provider: names[0], Overlaps: names[1:], Match: true}
 }
 
 // MatchAll checks multiple IPs and returns results in order.
@@ -88,8 +136,7 @@ func (m *Matcher) MatchAll(ips []string) []MatchResult {
 	if len(ips) < concurrencyThreshold {
 		// Sequential for small batches (avoids goroutine overhead)
 		for i, ip := range ips {
-			name := m.Match(ip)
-			results[i] = MatchResult{IP: ip, Provider: name, Match: name != ""}
+			results[i] = m.resultFor(ip)
 		}
 		return results
 	}
@@ -100,8 +147,7 @@ func (m *Matcher) MatchAll(ips []string) []MatchResult {
 		wg.Add(1)
 		go func(idx int, addr string) {
 			defer wg.Done()
-			name := m.Match(addr)
-			results[idx] = MatchResult{IP: addr, Provider: name, Match: name != ""}
+			results[idx] = m.resultFor(addr)
 		}(i, ip)
 	}
 	wg.Wait()

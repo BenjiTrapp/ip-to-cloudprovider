@@ -91,6 +91,45 @@ func TestMatcher_MatchAll(t *testing.T) {
 	assert.False(t, results[2].Match)
 }
 
+func TestMatcher_OverlappingRanges(t *testing.T) {
+	dir := t.TempDir()
+
+	// githubactions is a specific service hosted inside Microsoft Azure space,
+	// so its range overlaps microsoft's. The specific service must win as the
+	// primary match regardless of registry order, with microsoft kept as an
+	// overlap.
+	require.NoError(t, Save("microsoft", &IPRange{
+		IPv4: []string{"20.184.175.0/27", "20.184.128.0/17"},
+	}, dir))
+	require.NoError(t, Save("githubactions", &IPRange{
+		IPv4: []string{"20.184.128.0/17"},
+	}, dir))
+
+	m := NewMatcher(dir)
+
+	assert.Equal(t, "githubactions", m.Match("20.184.175.18"))
+
+	results := m.MatchAll([]string{"20.184.175.18"})
+	require.Len(t, results, 1)
+	assert.True(t, results[0].Match)
+	assert.Equal(t, "githubactions", results[0].Provider)
+	assert.Equal(t, []string{"microsoft"}, results[0].Overlaps)
+}
+
+func TestMatcher_NoOverlapHasNoOverlaps(t *testing.T) {
+	dir := t.TempDir()
+
+	require.NoError(t, Save("amazon", &IPRange{
+		IPv4: []string{"13.224.0.0/14"},
+	}, dir))
+
+	m := NewMatcher(dir)
+	results := m.MatchAll([]string{"13.224.1.1"})
+	require.Len(t, results, 1)
+	assert.Equal(t, "amazon", results[0].Provider)
+	assert.Empty(t, results[0].Overlaps)
+}
+
 func TestMatcher_MatchAll_Empty(t *testing.T) {
 	dir := t.TempDir()
 	m := NewMatcher(dir)

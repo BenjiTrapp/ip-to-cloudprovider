@@ -46,9 +46,12 @@ func main() {
 		Short:   "Manage and check IP ranges for cloud providers",
 		Version: version,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if !quiet {
-				fmt.Print(banner)
-				fmt.Println("-------------------------------------------------------")
+			// The banner is decorative, so it goes to stderr and never pollutes
+			// stdout (which carries machine-readable output). It is suppressed
+			// entirely with --quiet or --json.
+			if !quiet && !jsonOutput {
+				fmt.Fprint(os.Stderr, banner)
+				fmt.Fprintln(os.Stderr, "-------------------------------------------------------")
 			}
 		},
 	}
